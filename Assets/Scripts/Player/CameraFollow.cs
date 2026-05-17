@@ -1,14 +1,11 @@
 using UnityEngine;
 
-/// <summary>
-/// Simple third-person camera that follows the player car.
-/// </summary>
+// Smooth third-person camera following the player car
 public class CameraFollow : MonoBehaviour
 {
     public Vector3 offset = new Vector3(0f, 8f, -14f);
     public float followSpeed = 5f;
     public float rotationSpeed = 3f;
-
     private Transform target;
 
     void Start()
@@ -30,7 +27,6 @@ public class CameraFollow : MonoBehaviour
         transform.position = Vector3.Lerp(transform.position, desiredPos, followSpeed * Time.deltaTime);
 
         Vector3 lookTarget = target.position + target.forward * 5f + Vector3.up * 2f;
-        Quaternion desiredRot = Quaternion.LookRotation(lookTarget - transform.position);
-        transform.rotation = Quaternion.Slerp(transform.rotation, desiredRot, rotationSpeed * Time.deltaTime);
+        transform.rotation = Quaternion.Slerp(transform.rotation, Quaternion.LookRotation(lookTarget - transform.position), rotationSpeed * Time.deltaTime);
     }
 }

@@ -1,135 +1,225 @@
 using UnityEngine;
 
-/// <summary>
-/// Rigidbody-based car controller.
-/// Handles acceleration, braking, steering, and drag-based deceleration.
-/// </summary>
+// Arcade car physics with stun-on-collision mechanic
 [RequireComponent(typeof(Rigidbody))]
 public class CarController : MonoBehaviour
 {
-    [Header("Driving")]
-    public float acceleration = 30f;
-    public float maxSpeed = 25f;
-    public float brakeForce = 50f;
+    public float acceleration = 25f;
+    public float maxSpeed = 38f;
+    public float brakeDeceleration = 35f;
     public float steerSpeed = 80f;
+    public float deceleration = 12f;
+    public float stunDuration = 2f;
+    public float stunCooldown = 3f;
 
-    [Header("Physics")]
-    public float groundDrag = 2f;
-    public float airDrag = 0.5f;
-    public float downForce = 100f;
-
-    // Runtime
-    [HideInInspector] public float currentMaxSpeed;   // can be boosted
-    private Rigidbody rb;
-    private bool isGrounded;
-
-    // Input (set by PlayerInput or AI)
-    [HideInInspector] public float throttleInput;     // -1 to 1
-    [HideInInspector] public float steerInput;        // -1 to 1
+    [HideInInspector] public float currentMaxSpeed;
+    [HideInInspector] public float throttleInput;
+    [HideInInspector] public float steerInput;
     [HideInInspector] public bool brakeInput;
+    [HideInInspector] public bool isStunned = false;
 
-    public float Speed => rb != null ? rb.linearVelocity.magnitude : 0f;
+    private Rigidbody rb;
+    private float currentSpeed = 0f;
+    private float flipTimer = 0f;
+    private float stunTimer = 0f;
+    private float stunCooldownTimer = 0f;
+    private MeshRenderer[] bodyRenderers;
+    private Color[] originalColors;
+
+    public float Speed => Mathf.Abs(currentSpeed);
 
     void Awake()
     {
         rb = GetComponent<Rigidbody>();
         rb.mass = 1200f;
-        rb.linearDamping = groundDrag;
-        rb.angularDamping = 5f;
+        rb.linearDamping = 0.5f;
+        rb.angularDamping = 10f;
         rb.interpolation = RigidbodyInterpolation.Interpolate;
+        rb.centerOfMass = new Vector3(0f, -0.5f, 0f);
+        rb.constraints = RigidbodyConstraints.FreezeRotationX | RigidbodyConstraints.FreezeRotationZ;
+        rb.useGravity = true;
         currentMaxSpeed = maxSpeed;
+    }
+
+    void Start()
+    {
+        // Cache body renderers for stun flash effect
+        bodyRenderers = GetComponentsInChildren<MeshRenderer>();
+        originalColors = new Color[bodyRenderers.Length];
+        for (int i = 0; i < bodyRenderers.Length; i++)
+        {
+            if (bodyRenderers[i].material.HasProperty("_BaseColor"))
+                originalColors[i] = bodyRenderers[i].material.GetColor("_BaseColor");
+            else if (bodyRenderers[i].material.HasProperty("_Color"))
+                originalColors[i] = bodyRenderers[i].material.GetColor("_Color");
+            else
+                originalColors[i] = Color.white;
+        }
     }
 
     void FixedUpdate()
     {
-        GroundCheck();
-        ApplyThrottle();
-        ApplySteering();
-        ApplyBrake();
-        ApplyDownForce();
-        ClampSpeed();
+        // Update cooldown
+        if (stunCooldownTimer > 0f)
+            stunCooldownTimer -= Time.fixedDeltaTime;
 
-        // Report speed to inventory for HUD
+        // Handle stun state
+        if (isStunned)
+        {
+            stunTimer -= Time.fixedDeltaTime;
+            currentSpeed = Mathf.MoveTowards(currentSpeed, 0f, 30f * Time.fixedDeltaTime);
+            Vector3 fv = transform.forward * currentSpeed;
+            rb.linearVelocity = new Vector3(fv.x, rb.linearVelocity.y, fv.z);
+            rb.angularVelocity = Vector3.zero;
+
+            // Flash effect
+            float flash = Mathf.Sin(stunTimer * 15f) > 0 ? 1f : 0f;
+            SetBodyColor(flash > 0.5f ? Color.red : Color.yellow);
+
+            if (stunTimer <= 0f)
+            {
+                isStunned = false;
+                stunCooldownTimer = stunCooldown;
+                RestoreBodyColors();
+            }
+
+            if (InventoryManager.Instance != null)
+                InventoryManager.Instance.SetSpeed(Speed);
+            return;
+        }
+
+        bool grounded = Physics.Raycast(transform.position + Vector3.up * 0.3f, Vector3.down, out RaycastHit hit, 2.5f);
+
+        if (grounded)
+        {
+            if (Mathf.Abs(throttleInput) > 0.01f)
+                currentSpeed += throttleInput * acceleration * Time.fixedDeltaTime;
+            else
+                currentSpeed = Mathf.MoveTowards(currentSpeed, 0f, deceleration * Time.fixedDeltaTime);
+
+            if (brakeInput)
+                currentSpeed = Mathf.MoveTowards(currentSpeed, 0f, brakeDeceleration * Time.fixedDeltaTime);
+
+            currentSpeed = Mathf.Clamp(currentSpeed, -currentMaxSpeed * 0.3f, currentMaxSpeed);
+
+            if (Mathf.Abs(currentSpeed) > 1f)
+            {
+                float speedFactor = Mathf.Clamp01(Mathf.Abs(currentSpeed) / currentMaxSpeed);
+                float turnAmount = steerInput * steerSpeed * (0.5f + 0.5f * speedFactor) * Time.fixedDeltaTime;
+                if (currentSpeed < 0) turnAmount = -turnAmount;
+                transform.Rotate(0f, turnAmount, 0f);
+            }
+
+            Vector3 forwardVel = transform.forward * currentSpeed;
+            rb.linearVelocity = new Vector3(forwardVel.x, Mathf.Min(rb.linearVelocity.y, 1f), forwardVel.z);
+        }
+        else
+        {
+            currentSpeed *= 0.98f;
+            Vector3 forwardVel = transform.forward * currentSpeed;
+            rb.linearVelocity = new Vector3(forwardVel.x, rb.linearVelocity.y, forwardVel.z);
+        }
+
+        if (rb.linearVelocity.y > 2f)
+            rb.linearVelocity = new Vector3(rb.linearVelocity.x, 2f, rb.linearVelocity.z);
+
+        Vector3 localVel = transform.InverseTransformDirection(rb.linearVelocity);
+        localVel.x *= 0.85f;
+        rb.linearVelocity = transform.TransformDirection(localVel);
+        rb.angularVelocity = Vector3.zero;
+
+        CheckFlipReset();
+
         if (InventoryManager.Instance != null)
             InventoryManager.Instance.SetSpeed(Speed);
     }
 
-    void GroundCheck()
+    // Car-to-car collision: the slower car gets stunned
+    void OnCollisionEnter(Collision collision)
     {
-        isGrounded = Physics.Raycast(transform.position, Vector3.down, 1.2f);
-        rb.linearDamping = isGrounded ? groundDrag : airDrag;
+        CarController otherCar = collision.gameObject.GetComponent<CarController>();
+        if (otherCar == null) return;
+        if (stunCooldownTimer > 0f || isStunned) return;
+        if (otherCar.isStunned) return;
+
+        // The slower car gets stunned
+        if (Speed <= otherCar.Speed)
+            ApplyStun();
     }
 
-    void ApplyThrottle()
+    public void ApplyStun()
     {
-        if (!isGrounded) return;
-        if (Mathf.Abs(throttleInput) > 0.01f)
+        if (isStunned || stunCooldownTimer > 0f) return;
+        isStunned = true;
+        stunTimer = stunDuration;
+        currentSpeed *= 0.1f;
+    }
+
+    void SetBodyColor(Color color)
+    {
+        if (bodyRenderers == null) return;
+        foreach (MeshRenderer mr in bodyRenderers)
         {
-            Vector3 force = transform.forward * throttleInput * acceleration;
-            rb.AddForce(force, ForceMode.Acceleration);
+            if (mr == null) continue;
+            if (mr.material.HasProperty("_BaseColor")) mr.material.SetColor("_BaseColor", color);
+            if (mr.material.HasProperty("_Color")) mr.material.SetColor("_Color", color);
         }
     }
 
-    void ApplySteering()
+    void RestoreBodyColors()
     {
-        if (!isGrounded) return;
-        if (Speed < 0.5f) return; // no steering when stationary
-
-        float steerAmount = steerInput * steerSpeed * Time.fixedDeltaTime;
-        Quaternion rotation = Quaternion.Euler(0f, steerAmount, 0f);
-        rb.MoveRotation(rb.rotation * rotation);
-    }
-
-    void ApplyBrake()
-    {
-        if (!isGrounded) return;
-        if (brakeInput && Speed > 0.1f)
+        if (bodyRenderers == null || originalColors == null) return;
+        for (int i = 0; i < bodyRenderers.Length; i++)
         {
-            Vector3 brakeDir = -rb.linearVelocity.normalized * brakeForce;
-            rb.AddForce(brakeDir, ForceMode.Acceleration);
+            if (bodyRenderers[i] == null) continue;
+            if (bodyRenderers[i].material.HasProperty("_BaseColor"))
+                bodyRenderers[i].material.SetColor("_BaseColor", originalColors[i]);
+            if (bodyRenderers[i].material.HasProperty("_Color"))
+                bodyRenderers[i].material.SetColor("_Color", originalColors[i]);
         }
     }
 
-    void ApplyDownForce()
+    void CheckFlipReset()
     {
-        rb.AddForce(-Vector3.up * downForce * Speed * 0.01f, ForceMode.Force);
-    }
+        bool isFlipped = Vector3.Dot(transform.up, Vector3.up) < 0.3f;
+        bool isFallen = transform.position.y < -10f;
 
-    void ClampSpeed()
-    {
-        if (rb.linearVelocity.magnitude > currentMaxSpeed)
+        if (isFlipped || isFallen)
         {
-            rb.linearVelocity = rb.linearVelocity.normalized * currentMaxSpeed;
+            flipTimer += Time.fixedDeltaTime;
+            if (flipTimer > 1.5f)
+            {
+                Vector3 resetPos = isFallen
+                    ? new Vector3(transform.position.x, 3f, transform.position.z)
+                    : transform.position + Vector3.up * 2f;
+                transform.position = resetPos;
+                transform.rotation = Quaternion.Euler(0f, transform.eulerAngles.y, 0f);
+                rb.linearVelocity = Vector3.zero;
+                rb.angularVelocity = Vector3.zero;
+                currentSpeed = 0f;
+                flipTimer = 0f;
+            }
         }
+        else { flipTimer = 0f; }
     }
 
-    /// <summary>
-    /// Temporarily boost max speed (called by WeaponManager).
-    /// </summary>
     public void ApplySpeedBoost(float multiplier, float duration)
-    {
-        StartCoroutine(SpeedBoostRoutine(multiplier, duration));
-    }
+    { StartCoroutine(BoostRoutine(multiplier, duration)); }
 
-    private System.Collections.IEnumerator SpeedBoostRoutine(float multiplier, float duration)
+    private System.Collections.IEnumerator BoostRoutine(float multiplier, float duration)
     {
         currentMaxSpeed = maxSpeed * multiplier;
         yield return new WaitForSeconds(duration);
         currentMaxSpeed = maxSpeed;
     }
 
-    /// <summary>
-    /// Slow down the car temporarily (called when hit by projectile).
-    /// </summary>
     public void ApplySlowdown(float multiplier, float duration)
-    {
-        StartCoroutine(SlowdownRoutine(multiplier, duration));
-    }
+    { StartCoroutine(SlowRoutine(multiplier, duration)); }
 
-    private System.Collections.IEnumerator SlowdownRoutine(float multiplier, float duration)
+    private System.Collections.IEnumerator SlowRoutine(float multiplier, float duration)
     {
         currentMaxSpeed = maxSpeed * multiplier;
-        rb.linearVelocity *= 0.3f;
+        currentSpeed *= 0.3f;
         yield return new WaitForSeconds(duration);
         currentMaxSpeed = maxSpeed;
     }

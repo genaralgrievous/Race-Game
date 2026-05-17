@@ -1,33 +1,19 @@
 using UnityEngine;
 
-/// <summary>
-/// Manages using the player's current power-up.
-/// Attached to the player car alongside CarController.
-/// </summary>
+// Manages using the player's current power-up (boost, shield, projectile)
 public class WeaponManager : MonoBehaviour
 {
-    [Header("Speed Boost")]
     public float boostMultiplier = 2f;
     public float boostDuration = 3f;
-
-    [Header("Shield")]
     public float shieldDuration = 5f;
-    private GameObject shieldObject;
-
-    [Header("Projectile")]
     public float projectileSpeed = 40f;
 
     private CarController car;
+    private GameObject shieldObject;
 
-    void Awake()
-    {
-        car = GetComponent<CarController>();
-    }
+    void Awake() { car = GetComponent<CarController>(); }
 
-    /// <summary>
-    /// Activates the current power-up from the inventory.
-    /// Called by PlayerInput when Space is pressed.
-    /// </summary>
+    // Activates the current power-up from inventory
     public void UseCurrentPowerUp()
     {
         if (InventoryManager.Instance == null) return;
@@ -35,33 +21,20 @@ public class WeaponManager : MonoBehaviour
 
         switch (type)
         {
-            case PowerUpType.SpeedBoost:
-                ActivateSpeedBoost();
-                break;
-            case PowerUpType.Shield:
-                ActivateShield();
-                break;
-            case PowerUpType.Projectile:
-                FireProjectile();
-                break;
-            case PowerUpType.None:
-            default:
-                break;
+            case PowerUpType.SpeedBoost: ActivateSpeedBoost(); break;
+            case PowerUpType.Shield: ActivateShield(); break;
+            case PowerUpType.Projectile: FireProjectile(); break;
         }
     }
 
     void ActivateSpeedBoost()
     {
-        if (car != null)
-            car.ApplySpeedBoost(boostMultiplier, boostDuration);
-
-        // Visual feedback: trail effect (particles)
+        if (car != null) car.ApplySpeedBoost(boostMultiplier, boostDuration);
         StartCoroutine(BoostVisual());
     }
 
     private System.Collections.IEnumerator BoostVisual()
     {
-        // Create simple trailing particles
         GameObject trail = new GameObject("BoostTrail");
         trail.transform.SetParent(transform);
         trail.transform.localPosition = new Vector3(0, 0, -2f);
@@ -71,15 +44,11 @@ public class WeaponManager : MonoBehaviour
         main.startLifetime = 0.5f;
         main.startSpeed = 5f;
         main.startSize = 0.5f;
-        main.startColor = new Color(1f, 0.5f, 0f, 0.8f); // orange
+        main.startColor = new Color(1f, 0.5f, 0f, 0.8f);
         main.simulationSpace = ParticleSystemSimulationSpace.World;
 
         var emission = ps.emission;
         emission.rateOverTime = 50f;
-
-        var shape = ps.shape;
-        shape.shapeType = ParticleSystemShapeType.Cone;
-        shape.angle = 15f;
 
         yield return new WaitForSeconds(boostDuration);
         Destroy(trail);
@@ -88,7 +57,6 @@ public class WeaponManager : MonoBehaviour
     void ActivateShield()
     {
         if (shieldObject != null) return;
-
         shieldObject = new GameObject("Shield");
         shieldObject.transform.SetParent(transform);
         shieldObject.transform.localPosition = Vector3.zero;
@@ -109,19 +77,7 @@ public class WeaponManager : MonoBehaviour
         p.owner = gameObject;
     }
 
-    /// <summary>
-    /// Check if shield is currently active (used by Projectile collision).
-    /// </summary>
-    public bool HasActiveShield()
-    {
-        return shieldObject != null;
-    }
+    public bool HasActiveShield() { return shieldObject != null; }
 
-    /// <summary>
-    /// Called by ShieldEffect when it expires.
-    /// </summary>
-    public void ClearShieldReference()
-    {
-        shieldObject = null;
-    }
+    public void ClearShieldReference() { shieldObject = null; }
 }
